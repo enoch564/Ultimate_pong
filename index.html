@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Pong Final</title>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;900&display=swap" rel="stylesheet">
+    <style>
+        :root { --neon-blue: #00f3ff; --neon-pink: #ff00ff; --bg: #050505; }
+        body { margin: 0; background: var(--bg); color: white; font-family: 'Orbitron', sans-serif; overflow: hidden; touch-action: none; height: 100vh; user-select: none; }
+
+        /* UI & Menus */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .screen { display: none; flex-direction: column; align-items: center; width: 100%; }
+        .active { display: flex; }
+        h1 { font-size: 2rem; color: #fff; text-shadow: 0 0 20px var(--neon-blue); text-align: center; margin-bottom: 20px; letter-spacing: 2px; }
+        button { background: transparent; color: var(--neon-blue); border: 2px solid var(--neon-blue); padding: 15px; width: 80%; max-width: 300px; margin: 10px; font-family: inherit; font-size: 1rem; font-weight: bold; text-transform: uppercase; box-shadow: 0 0 15px rgba(0, 243, 255, 0.3); transition: 0.2s; }
+        button:active { background: var(--neon-blue); color: #000; box-shadow: 0 0 30px var(--neon-blue); }
+        .btn-pink { border-color: var(--neon-pink); color: var(--neon-pink); box-shadow: 0 0 15px rgba(255, 0, 255, 0.3); }
+        .btn-pink:active { background: var(--neon-pink); box-shadow: 0 0 30px var(--neon-pink); }
+        input { background: #111; border: 1px solid #555; color: white; padding: 10px; width: 70%; text-align: center; margin-bottom: 10px; font-family: inherit; }
+        #id-display { margin: 10px; padding: 10px; border: 1px dashed #555; color: var(--neon-pink); font-size: 0.8rem; user-select: all; display: none; word-break: break-all; width: 80%; text-align: center; cursor: pointer; }
+        #pause-btn { position: absolute; top: 20px; right: 20px; z-index: 50; color: white; font-size: 24px; display: none; background: rgba(0,0,0,0.6); width: 50px; height: 50px; border-radius: 50%; justify-content: center; align-items: center; border: 2px solid white; cursor: pointer; }
+        #pause-overlay { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 3rem; text-shadow: 0 0 20px white; z-index: 60; pointer-events: none; }
+        
+        canvas { display: block; width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+
+    <div id="pause-btn" onclick="togglePause()">||</div>
+    <div id="pause-overlay">PAUSED</div>
+
+    <div id="ui-layer">
+        <div id="menu-main" class="screen active">
+            <h1>NEON PONG ULTIMATE</h1>
+            <button onclick="showScreen('menu-diff')">Single Player</button>
+            <button class="btn-pink" onclick="checkPeerAndGo()">Multiplayer Online</button>
+            <p style="font-size: 0.8rem; color: #aaa; margin-top: 20px;">First to 11 Wins</p>
+        </div>
+
+        <div id="menu-diff" class="screen">
+            <h1>DIFFICULTY</h1>
+            <button onclick="startAI('easy')">ROOKIE (Easy)</button>
+            <button onclick="startAI('medium')">VETERAN (Normal)</button>
+            <button class="btn-pink" onclick="startAI('hard')">GOD MODE (Hard)</button>
+            <button style="border:none; margin-top:20px; box-shadow:none;" onclick="showScreen('menu-main')">BACK</button>
+        </div>
+
+        <div id="menu-multi" class="screen">
+            <h2 style="color:var(--neon-pink); text-shadow: 0 0 20px var(--neon-pink);">ONLINE LOBBY</h2>
+            <button onclick="hostGame()">HOST GAME</button>
+            <div style="margin: 10px; width: 50%; border-top: 1px solid #333;"></div>
+            <input type="text" id="join-input" placeholder="Paste Host ID Here">
+            <button class="btn-pink" onclick="joinGame()">JOIN GAME</button>
+            <div id="id-display"></div>
+            <div id="status-msg" style="color:yellow; font-size:0.8rem; margin-top:5px;"></div>
+            <button style="border:none; margin-top:20px; box-shadow: none;" onclick="location.reload()">BACK</button>
+        </div>
+
+        <div id="menu-over" class="screen">
+            <h1 id="win-msg">GAME OVER</h1>
+            <p id="final-score" style="color:#aaa; font-size: 1.5rem; margin-bottom: 30px;"></p>
+            <button onclick="location.reload()">MAIN MENU</button>
+        </div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // --- AUDIO SYSTEM ---
+        const AudioSys = {
+            ctx: null,
+            init: function() {
+                try {
+                    window.AudioContext = window.AudioContext || window.webkitAudioContext;
+                    if (!this.ctx) this.ctx = new AudioContext();
+                    if (this.ctx.state === 'suspended') this.ctx.resume();
+                } catch(e) {}
+            },
+            play: function(freq, type, vol=0.1) {
+                if (!this.ctx) return;
+                try {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.15);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + 0.15);
+                } catch(e){}
+            },
+            hit: function() { this.play(400, 'square', 0.2); },
+            wall: function() { this.play(200, 'sine', 0.1); },
+            score: function() { this.play(600, 'triangle', 0.3); setTimeout(()=>this.play(800, 'triangle', 0.3), 100); }
+        };
+
+        // --- GAME STATE ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const ui = document.getElementById('ui-layer');
+        const pauseBtn = document.getElementById('pause-btn');
+        const pauseOverlay = document.getElementById('pause-overlay');
+
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        const PAD_W = 100;
+        const PAD_H = 15;
+        const WIN_SCORE = 11;
+
+        let state = {
+            running: false,
+            paused: false,
+            mode: 'ai',
+            isHost: false,
+            p1: { x: canvas.width/2, score: 0, color: '#00f3ff' }, // Bottom (You)
+            p2: { x: canvas.width/2, score: 0, color: '#ff00ff' }, // Top (Opponent)
+            ball: { x: canvas.width/2, y: canvas.height/2, dx: 0, dy: 0, speed: 7 },
+            difficulty: 'medium',
+            particles: []
+        };
+
+        // --- INPUT ---
+        let touchX = canvas.width/2;
+        function handleInput(x) {
+            touchX = Math.max(PAD_W/2, Math.min(canvas.width - PAD_W/2, x));
+        }
+        window.addEventListener('touchmove', e => { e.preventDefault(); handleInput(e.touches[0].clientX); }, {passive:false});
+        window.addEventListener('mousemove', e => { handleInput(e.clientX); });
+
+        // --- MENU & CONTROL ---
+        function showScreen(id) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            document.getElementById(id).classList.add('active');
+        }
+
+        function checkPeerAndGo() {
+            if (typeof Peer === 'undefined') { alert("Internet required for Multiplayer."); return; }
+            showScreen('menu-multi');
+        }
+
+        function togglePause() {
+            if(!state.running) return;
+            state.paused = !state.paused;
+            pauseBtn.innerText = state.paused ? "▶" : "||";
+            pauseOverlay.style.display = state.paused ? "block" : "none";
+        }
+
+        function startAI(level) {
+            state.difficulty = level;
+            state.mode = 'ai';
+            startGame();
+            resetBall(Math.random() > 0.5 ? 1 : 2); //Random start
+        }
+
+        function startGame() {
+            AudioSys.init();
+            ui.style.display = 'none';
+            pauseBtn.style.display = 'flex';
+            state.running = true;
+            state.paused = false;
+            loop();
+        }
+
+        function endGame(winner) {
+            state.running = false;
+            pauseBtn.style.display = 'none';
+            pauseOverlay.style.display = 'none';
+            ui.style.display = 'flex';
+            showScreen('menu-over');
+            const msg = document.getElementById('win-msg');
+            msg.innerText = winner + " WINS!";
+            msg.style.color = winner === "YOU" ? state.p1.color : state.p2.color;
+            msg.style.textShadow = `0 0 30px ${msg.style.color}`;
+            document.getElementById('final-score').innerText = `${state.p1.score} - ${state.p2.score}`;
+        }
+
+        // --- GAME LOGIC ---
+        // New resetBall: Spawns near the loser's paddle
+        function resetBall(whoScored) {
+            state.ball.x = canvas.width/2;
+            state.ball.speed = 6; // Start slow
+            state.ball.dx = (Math.random() - 0.5) * 4; // Slight horizontal angle
+
+            if(whoScored === 1) {
+                // P1 (You) Scored. Spawn at Top (P2 side) moving down.
+                state.ball.y = 50; 
+                state.ball.dy = state.ball.speed;
+            } else {
+                // P2 (Opponent) Scored. Spawn at Bottom (P1 side) moving up.
+                state.ball.y = canvas.height - 50;
+                state.ball.dy = -state.ball.speed;
+            }
+        }
+
+        function updatePhysics() {
+            if(state.paused) return;
+            
+            let b = state.ball;
+            b.x += b.dx;
+            b.y += b.dy;
+
+            // Walls
+            if(b.x < 0 || b.x > canvas.width) { b.dx *= -1; AudioSys.wall(); }
+
+            // P1 Collision (Bottom)
+            if(b.y > canvas.height - 30 && b.x > state.p1.x - PAD_W/2 && b.x < state.p1.x + PAD_W/2) {
+                b.dy = -Math.abs(b.dy);
+                b.speed = Math.min(b.speed + 0.5, 18);
+                b.dx += (b.x - state.p1.x) * 0.15;
+                AudioSys.hit();
+                explode(b.x, b.y, state.p1.color);
+            }
+            // P2 Collision (Top)
+            if(b.y < 30 && b.x > state.p2.x - PAD_W/2 && b.x < state.p2.x + PAD_W/2) {
+                b.dy = Math.abs(b.dy);
+                b.dx += (b.x - state.p2.x) * 0.15;
+                AudioSys.hit();
+                explode(b.x, b.y, state.p2.color);
+            }
+
+            // Score
+            if(b.y > canvas.height) { state.p2.score++; AudioSys.score(); checkScore(2); }
+            if(b.y < 0) { state.p1.score++; AudioSys.score(); checkScore(1); }
+        }
+
+        function checkScore(scorer) {
+            if(state.p1.score >= WIN_SCORE) endGame("YOU");
+            else if(state.p2.score >= WIN_SCORE) endGame("OPPONENT");
+            else resetBall(scorer);
+        }
+
+        function updateAI() {
+            let speed = state.difficulty === 'easy' ? 3 : (state.difficulty === 'medium' ? 7 : 12);
+            let target = state.ball.x;
+            if(state.difficulty === 'easy' && Math.random() < 0.03) target += (Math.random()-0.5)*200; // Mistakes
+            let diff = target - state.p2.x;
+            if(Math.abs(diff) > speed) state.p2.x += diff > 0 ? speed : -speed;
+        }
+
+        // --- VISUALS (PARTICLES & GLOW) ---
+        function explode(x, y, color) {
+            for(let i=0; i<15; i++) {
+                state.particles.push({
+                    x: x, y: y,
+                    vx: (Math.random()-0.5)*10, vy: (Math.random()-0.5)*10,
+                    life: 1.0, color: color
+                });
+            }
+        }
+
+        function drawParticles() {
+            for(let i=state.particles.length-1; i>=0; i--) {
+                let p = state.particles[i];
+                p.x += p.vx; p.y += p.vy; p.life -= 0.05;
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.shadowBlur = 10; ctx.shadowColor = p.color; // Glow!
+                ctx.fillRect(p.x, p.y, 3, 3);
+                if(p.life <= 0) state.particles.splice(i, 1);
+            }
+            ctx.globalAlpha = 1.0; ctx.shadowBlur = 0;
+        }
+
+        function drawRectGlowing(x, y, w, h, color) {
+            ctx.shadowBlur = 20; ctx.shadowColor = color;
+            ctx.fillStyle = color; ctx.fillRect(x - w/2, y, w, h);
+            ctx.shadowBlur = 0;
+        }
+
+        // --- MULTIPLAYER ---
+        let peer, conn;
+        function hostGame() {
+            document.getElementById('status-msg').innerText = "Creating Server...";
+            peer = new Peer();
+            peer.on('open', id => {
+                const disp = document.getElementById('id-display');
+                disp.style.display = 'block';
+                disp.innerText = id;
+                document.getElementById('status-msg').innerHTML = "Tap ID to Copy. Send to friend.";
+                disp.onclick = () => {
+                    if(navigator.clipboard) navigator.clipboard.writeText(id).then(() => alert("Copied!"));
+                    else prompt("Copy ID:", id);
+                };
+            });
+            peer.on('connection', c => {
+                conn = c; state.isHost = true; state.mode = 'pvp'; setupConn(); startGame(); resetBall(1);
+            });
+        }
+
+        function joinGame() {
+            const id = document.getElementById('join-input').value.trim();
+            if(!id) return;
+            document.getElementById('status-msg').innerText = "Connecting...";
+            peer = new Peer();
+            peer.on('open', () => {
+                conn = peer.connect(id);
+                conn.on('open', () => { state.isHost = false; state.mode = 'pvp'; setupConn(); startGame(); });
+            });
+        }
+
+        function setupConn() {
+            conn.on('data', d => {
+                if(d.t === 'pause') {
+                    if(!state.isHost) { state.paused = d.val; pauseOverlay.style.display = state.paused ? "block" : "none"; pauseBtn.innerText = state.paused ? "▶" : "||"; }
+                    return;
+                }
+                if(state.isHost && d.t === 'm') state.p2.x = d.x;
+                if(!state.isHost && d.t === 'u') {
+                    state.ball.x = d.bx; state.ball.y = canvas.height - d.by;
+                    state.p2.x = d.ox; state.p1.score = d.s2; state.p2.score = d.s1;
+                    if(state.p1.score >= WIN_SCORE) endGame("YOU");
+                    if(state.p2.score >= WIN_SCORE) endGame("OPPONENT");
+                }
+            });
+        }
+
+        // --- LOOP ---
+        function loop() {
+            if(!state.running) return;
+            requestAnimationFrame(loop);
+            
+            state.p1.x = touchX;
+
+            if(state.mode === 'ai') { updateAI(); updatePhysics(); }
+            else if(state.mode === 'pvp') {
+                if(state.isHost) {
+                    updatePhysics();
+                    if(conn && conn.open) conn.send({ t:'u', bx:state.ball.x, by:state.ball.y, ox:state.p1.x, s1:state.p1.score, s2:state.p2.score });
+                } else {
+                    if(conn && conn.open) conn.send({ t:'m', x:state.p1.x });
+                }
+                 // Sync Pause
+                if(state.isHost && conn && conn.open) conn.send({t:'pause', val: state.paused});
+            }
+
+            // Draw
+            ctx.fillStyle = '#050505'; ctx.fillRect(0,0,canvas.width, canvas.height);
+            // Center Line
+            ctx.strokeStyle = 'rgba(0, 243, 255, 0.2)'; ctx.lineWidth = 2; ctx.setLineDash([10, 10]);
+            ctx.beginPath(); ctx.moveTo(0, canvas.height/2); ctx.lineTo(canvas.width, canvas.height/2); ctx.stroke(); ctx.setLineDash([]);
+            
+            drawRectGlowing(state.p1.x, canvas.height-25, PAD_W, PAD_H, state.p1.color);
+            drawRectGlowing(state.p2.x, 10, PAD_W, PAD_H, state.p2.color);
+            
+            // Ball Glow
+            ctx.shadowBlur = 15; ctx.shadowColor = 'white'; ctx.fillStyle = 'white';
+            ctx.beginPath(); ctx.arc(state.ball.x, state.ball.y, 8, 0, Math.PI*2); ctx.fill(); ctx.shadowBlur = 0;
+
+            drawParticles();
+
+            // Scores
+            ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = "bold 60px Orbitron";
+            ctx.textAlign = "center";
+            ctx.fillText(state.p2.score, canvas.width/2, canvas.height/2 - 40);
+            ctx.fillText(state.p1.score, canvas.width/2, canvas.height/2 + 90);
+        }
+    </script>
+</body>
+</html>
